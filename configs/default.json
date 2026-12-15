@@ -9,9 +9,15 @@
 
   "retrieval_mode": "hybrid",
   "top_k": 3,
-  "hybrid_candidate_k": 10,
+  "hybrid_candidate_k": 20,
   "rrf_k": 60,
   "minimum_retrieval_score": 0.10,
+
+  "reranking_enabled": true,
+  "reranker_model": "cross-encoder/ms-marco-MiniLM-L6-v2",
+  "reranker_candidate_k": 20,
+  "reranker_batch_size": 16,
+  "minimum_reranker_score": null,
 
   "retrieval_retry_enabled": true,
   "retry_top_k": 8,

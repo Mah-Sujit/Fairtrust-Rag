@@ -6,41 +6,43 @@ import math
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, Union
+from typing import Dict, Optional, Union
 
 
 @dataclass(frozen=True)
 class Settings:
 
-    # Document ingestion settings.
+    # Document ingestion.
     chunk_size: int = 500
     chunk_overlap: int = 80
 
-    # Embedding settings.
+    # Embeddings.
     embedding_provider: str = "hashing"
-    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_model: str = (
+        "sentence-transformers/all-MiniLM-L6-v2"
+    )
     embedding_dimensions: int = 384
 
-    # Retrieval settings.
+    # Retrieval.
     top_k: int = 3
     retrieval_mode: str = "semantic"
     hybrid_candidate_k: int = 10
     rrf_k: int = 60
-
     minimum_retrieval_score: float = 0.08
 
-    # Retrieval retry settings.
+    # Retrieval retry.
     retrieval_retry_enabled: bool = False
     retry_top_k: int = 8
 
-    # Claim verification settings.
+    # Claim verification.
     verification_provider: str = "lexical"
-    verification_model: str = "cross-encoder/nli-deberta-v3-small"
-
+    verification_model: str = (
+        "cross-encoder/nli-deberta-v3-small"
+    )
     minimum_nli_confidence: float = 0.50
     minimum_claim_support: float = 0.18
 
-    # Conflict detection settings.
+    # Conflict detection.
     conflict_detection_enabled: bool = False
     minimum_conflict_confidence: float = 0.80
     minimum_conflict_overlap: float = 0.20
@@ -49,14 +51,13 @@ class Settings:
     # Citation verification.
     citation_verification_enabled: bool = True
 
-    # Answer generation settings.
+    # Answer generation.
     generation_provider: str = "extractive"
-
     ollama_model: str = "llama3.2:3b"
     ollama_url: str = "http://localhost:11434"
     ollama_timeout_seconds: int = 120
 
-    # Trust and risk settings.
+    # Risk control.
     maximum_answer_risk: float = 0.55
 
     risk_weights: Dict[str, float] = field(
@@ -67,24 +68,53 @@ class Settings:
         }
     )
 
+    # Cross-encoder reranking.
+    reranking_enabled: bool = False
+
+    reranker_model: str = (
+        "cross-encoder/ms-marco-MiniLM-L6-v2"
+    )
+
+    reranker_candidate_k: int = 20
+    reranker_batch_size: int = 16
+
+    # Raw model-logit threshold.
+    # None disables filtering before calibration.
+    minimum_reranker_score: Optional[float] = None
+
     def __post_init__(self) -> None:
         """Validate configuration parameters."""
 
-        # Validate ingestion settings.
-        if self.chunk_size <= 0:
-            raise ValueError(
-                "chunk_size must be positive"
-            )
+        positive_integers = {
+            "chunk_size": self.chunk_size,
+            "embedding_dimensions": self.embedding_dimensions,
+            "top_k": self.top_k,
+            "hybrid_candidate_k": self.hybrid_candidate_k,
+            "rrf_k": self.rrf_k,
+            "retry_top_k": self.retry_top_k,
+            "maximum_conflict_pairs": self.maximum_conflict_pairs,
+            "ollama_timeout_seconds": self.ollama_timeout_seconds,
+            "reranker_candidate_k": self.reranker_candidate_k,
+            "reranker_batch_size": self.reranker_batch_size,
+        }
 
-        if not 0 <= self.chunk_overlap < self.chunk_size:
+        for name, value in positive_integers.items():
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value <= 0
+            ):
+                raise ValueError(
+                    f"{name} must be a positive integer"
+                )
+
+        if (
+            isinstance(self.chunk_overlap, bool)
+            or not isinstance(self.chunk_overlap, int)
+            or not 0 <= self.chunk_overlap < self.chunk_size
+        ):
             raise ValueError(
                 "chunk_overlap must be between 0 and chunk_size"
-            )
-
-        # Validate embedding settings.
-        if self.embedding_dimensions <= 0:
-            raise ValueError(
-                "embedding_dimensions must be positive"
             )
 
         if self.embedding_provider not in {
@@ -94,12 +124,6 @@ class Settings:
             raise ValueError(
                 "embedding_provider must be "
                 "'hashing' or 'sentence_transformers'"
-            )
-
-        # Validate retrieval settings.
-        if self.top_k <= 0:
-            raise ValueError(
-                "top_k must be positive"
             )
 
         if self.retrieval_mode not in {
@@ -112,35 +136,11 @@ class Settings:
                 "'semantic', 'bm25', or 'hybrid'"
             )
 
-        if (
-            isinstance(self.hybrid_candidate_k, bool)
-            or not isinstance(self.hybrid_candidate_k, int)
-            or self.hybrid_candidate_k <= 0
-        ):
-            raise ValueError(
-                "hybrid_candidate_k must be a positive integer"
-            )
-
-        if (
-            isinstance(self.rrf_k, bool)
-            or not isinstance(self.rrf_k, int)
-            or self.rrf_k <= 0
-        ):
-            raise ValueError(
-                "rrf_k must be a positive integer"
-            )
-
-        if not 0 <= self.minimum_retrieval_score <= 1:
-            raise ValueError(
-                "minimum_retrieval_score must be between 0 and 1"
-            )
-
         if self.retry_top_k < self.top_k:
             raise ValueError(
                 "retry_top_k must be at least top_k"
             )
 
-        # Validate verification settings.
         if self.verification_provider not in {
             "lexical",
             "nli",
@@ -149,52 +149,28 @@ class Settings:
                 "verification_provider must be 'lexical' or 'nli'"
             )
 
-        if not 0 <= self.minimum_nli_confidence <= 1:
-            raise ValueError(
-                "minimum_nli_confidence must be between 0 and 1"
-            )
-
-        if not 0 <= self.minimum_claim_support <= 1:
-            raise ValueError(
-                "minimum_claim_support must be between 0 and 1"
-            )
-
-        # Validate conflict detection settings.
-        if not 0 <= self.minimum_conflict_confidence <= 1:
-            raise ValueError(
-                "minimum_conflict_confidence must be between 0 and 1"
-            )
-
-        if not 0 <= self.minimum_conflict_overlap <= 1:
-            raise ValueError(
-                "minimum_conflict_overlap must be between 0 and 1"
-            )
-
-        if self.maximum_conflict_pairs <= 0:
-            raise ValueError(
-                "maximum_conflict_pairs must be positive"
-            )
-
-        # Validate generation settings.
         if self.generation_provider not in {
             "extractive",
             "ollama",
         }:
             raise ValueError(
-                "generation_provider must be "
-                "'extractive' or 'ollama'"
+                "generation_provider must be 'extractive' or 'ollama'"
             )
 
-        if self.ollama_timeout_seconds <= 0:
-            raise ValueError(
-                "ollama_timeout_seconds must be positive"
-            )
+        bounded_values = {
+            "minimum_retrieval_score": self.minimum_retrieval_score,
+            "minimum_nli_confidence": self.minimum_nli_confidence,
+            "minimum_claim_support": self.minimum_claim_support,
+            "minimum_conflict_confidence": self.minimum_conflict_confidence,
+            "minimum_conflict_overlap": self.minimum_conflict_overlap,
+            "maximum_answer_risk": self.maximum_answer_risk,
+        }
 
-        # Validate risk settings.
-        if not 0 <= self.maximum_answer_risk <= 1:
-            raise ValueError(
-                "maximum_answer_risk must be between 0 and 1"
-            )
+        for name, value in bounded_values.items():
+            if not math.isfinite(value) or not 0 <= value <= 1:
+                raise ValueError(
+                    f"{name} must be between 0 and 1"
+                )
 
         expected_weights = {
             "retrieval",
@@ -221,15 +197,53 @@ class Settings:
                 "risk_weights must sum to 1"
             )
 
+        # Reranking validation.
+        if not isinstance(self.reranking_enabled, bool):
+            raise ValueError(
+                "reranking_enabled must be a boolean"
+            )
+
+        if (
+            not isinstance(self.reranker_model, str)
+            or not self.reranker_model.strip()
+        ):
+            raise ValueError(
+                "reranker_model cannot be empty"
+            )
+
+        if self.reranking_enabled:
+            if self.reranker_candidate_k < self.top_k:
+                raise ValueError(
+                    "reranker_candidate_k must be at least top_k"
+                )
+
+            if (
+                self.retrieval_retry_enabled
+                and self.reranker_candidate_k < self.retry_top_k
+            ):
+                raise ValueError(
+                    "reranker_candidate_k must be at least retry_top_k"
+                )
+
+        if self.minimum_reranker_score is not None:
+            if (
+                isinstance(self.minimum_reranker_score, bool)
+                or not isinstance(
+                    self.minimum_reranker_score,
+                    (int, float),
+                )
+                or not math.isfinite(self.minimum_reranker_score)
+            ):
+                raise ValueError(
+                    "minimum_reranker_score must be finite or None"
+                )
+
     @classmethod
     def from_json(
         cls,
         path: Union[str, Path],
     ) -> "Settings":
-        """Load settings from a JSON configuration file."""
+        """Load settings from JSON."""
 
-        with Path(path).open(
-            encoding="utf-8"
-        ) as handle:
-
+        with Path(path).open(encoding="utf-8") as handle:
             return cls(**json.load(handle))
