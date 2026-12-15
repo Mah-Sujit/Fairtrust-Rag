@@ -17,6 +17,7 @@ from .models import Chunk, SearchResult
 
 INDEX_VERSION = 1
 
+
 QUESTION_WORDS = {
     "a", "an", "are", "do", "does", "how", "is",
     "should", "the", "what", "when", "where",
@@ -29,7 +30,10 @@ def expand_query(query: str) -> str:
 
     terms = [
         term
-        for term in re.findall(r"[a-z0-9]+", query.lower())
+        for term in re.findall(
+            r"[a-z0-9]+",
+            query.lower(),
+        )
         if term not in QUESTION_WORDS
     ]
 
@@ -43,21 +47,34 @@ def cosine_similarity(
     """Calculate cosine similarity between equal-sized vectors."""
 
     if len(left) != len(right):
-        raise ValueError("Embedding dimensions do not match")
+        raise ValueError(
+            "Embedding dimensions do not match"
+        )
 
-    left_norm = math.sqrt(sum(x * x for x in left))
-    right_norm = math.sqrt(sum(x * x for x in right))
+    left_norm = math.sqrt(
+        sum(x * x for x in left)
+    )
+
+    right_norm = math.sqrt(
+        sum(x * x for x in right)
+    )
 
     if left_norm == 0.0 or right_norm == 0.0:
         return 0.0
 
     dot_product = sum(
-        a * b for a, b in zip(left, right)
+        a * b
+        for a, b in zip(left, right)
     )
 
-    similarity = dot_product / (left_norm * right_norm)
+    similarity = (
+        dot_product / (left_norm * right_norm)
+    )
 
-    return max(-1.0, min(1.0, similarity))
+    return max(
+        -1.0,
+        min(1.0, similarity),
+    )
 
 
 def text_checksum(text: str) -> str:
@@ -71,7 +88,10 @@ def text_checksum(text: str) -> str:
 class InMemoryVectorStore:
     """Vector storage with validated, versioned persistence."""
 
-    def __init__(self, embedder: Embedder) -> None:
+    def __init__(
+        self,
+        embedder: Embedder,
+    ) -> None:
 
         self.embedder = embedder
 
@@ -97,15 +117,22 @@ class InMemoryVectorStore:
                     "Embedding dimension must be positive"
                 )
 
-            self._validate_vector(probe, dimension)
+            self._validate_vector(
+                probe,
+                dimension,
+            )
 
             self._metadata = {
-                "provider": type(self.embedder).__name__,
+                "provider": type(
+                    self.embedder
+                ).__name__,
+
                 "model_name": getattr(
                     self.embedder,
                     "model_name",
                     None,
                 ),
+
                 "dimensions": dimension,
             }
 
@@ -148,7 +175,10 @@ class InMemoryVectorStore:
 
         return validated
 
-    def add(self, chunks: Sequence[Chunk]) -> None:
+    def add(
+        self,
+        chunks: Sequence[Chunk],
+    ) -> None:
         """Validate and add new document chunks."""
 
         if not chunks:
@@ -172,16 +202,22 @@ class InMemoryVectorStore:
                     f"Duplicate chunk ID: {chunk.chunk_id}"
                 )
 
-            vector = self.embedder.embed(chunk.text)
+            vector = self.embedder.embed(
+                chunk.text
+            )
 
             vector = self._validate_vector(
                 vector,
                 dimensions,
             )
 
-            pending.append((chunk, vector))
+            pending.append(
+                (chunk, vector)
+            )
 
-            existing_ids.add(chunk.chunk_id)
+            existing_ids.add(
+                chunk.chunk_id
+            )
 
         # Update only after every new record is validated.
         self._records.extend(pending)
@@ -194,9 +230,14 @@ class InMemoryVectorStore:
         """Retrieve the most relevant indexed chunks."""
 
         if top_k <= 0:
-            raise ValueError("top_k must be positive")
+            raise ValueError(
+                "top_k must be positive"
+            )
 
-        if not query.strip() or not self._records:
+        if (
+            not query.strip()
+            or not self._records
+        ):
             return []
 
         dimensions = self._embedding_metadata()[
@@ -212,6 +253,7 @@ class InMemoryVectorStore:
             (
                 SearchResult(
                     chunk=chunk,
+
                     score=max(
                         0.0,
                         cosine_similarity(
@@ -220,9 +262,12 @@ class InMemoryVectorStore:
                         ),
                     ),
                 )
+
                 for chunk, vector in self._records
             ),
+
             key=lambda result: result.score,
+
             reverse=True,
         )
 
@@ -236,17 +281,24 @@ class InMemoryVectorStore:
         """Merge retrieval results across multiple queries."""
 
         if top_k <= 0:
-            raise ValueError("top_k must be positive")
+            raise ValueError(
+                "top_k must be positive"
+            )
 
         best_by_chunk = {}
 
         for query in queries:
 
-            for result in self.search(query, top_k):
+            for result in self.search(
+                query,
+                top_k,
+            ):
 
                 chunk_id = result.chunk.chunk_id
 
-                previous = best_by_chunk.get(chunk_id)
+                previous = best_by_chunk.get(
+                    chunk_id
+                )
 
                 if (
                     previous is None
@@ -256,14 +308,30 @@ class InMemoryVectorStore:
 
         return sorted(
             best_by_chunk.values(),
+
             key=lambda result: result.score,
+
             reverse=True,
         )[:top_k]
 
+    @property
+    def chunks(self) -> Tuple[Chunk, ...]:
+        """Expose indexed chunks for lexical and hybrid retrieval."""
+
+        return tuple(
+            chunk
+            for chunk, _ in self._records
+        )
+
     def __len__(self) -> int:
+        """Return the number of indexed chunks."""
+
         return len(self._records)
 
-    def save(self, path: Union[str, Path]) -> None:
+    def save(
+        self,
+        path: Union[str, Path],
+    ) -> None:
         """Save a versioned index using atomic replacement."""
 
         destination = Path(path)
@@ -282,12 +350,20 @@ class InMemoryVectorStore:
             records.append({
                 "chunk": {
                     "chunk_id": chunk.chunk_id,
+
                     "document_id": chunk.document_id,
+
                     "text": chunk.text,
+
                     "source": chunk.source,
+
                     "metadata": chunk.metadata,
                 },
-                "text_checksum": text_checksum(chunk.text),
+
+                "text_checksum": text_checksum(
+                    chunk.text
+                ),
+
                 "vector": self._validate_vector(
                     vector,
                     metadata["dimensions"],
@@ -296,8 +372,11 @@ class InMemoryVectorStore:
 
         payload = {
             "index_version": INDEX_VERSION,
+
             "embedding": metadata,
+
             "record_count": len(records),
+
             "records": records,
         }
 
@@ -314,7 +393,9 @@ class InMemoryVectorStore:
                 delete=False,
             ) as handle:
 
-                temporary_path = Path(handle.name)
+                temporary_path = Path(
+                    handle.name
+                )
 
                 json.dump(
                     payload,
@@ -325,10 +406,16 @@ class InMemoryVectorStore:
                 )
 
                 handle.flush()
-                os.fsync(handle.fileno())
+
+                os.fsync(
+                    handle.fileno()
+                )
 
             # Replace the old index only after saving succeeds.
-            os.replace(temporary_path, destination)
+            os.replace(
+                temporary_path,
+                destination,
+            )
 
         finally:
 
@@ -338,7 +425,10 @@ class InMemoryVectorStore:
             ):
                 temporary_path.unlink()
 
-    def load(self, path: Union[str, Path]) -> int:
+    def load(
+        self,
+        path: Union[str, Path],
+    ) -> int:
         """Load an index after validating its complete contents."""
 
         source = Path(path)
@@ -351,10 +441,15 @@ class InMemoryVectorStore:
         try:
 
             payload = json.loads(
-                source.read_text(encoding="utf-8")
+                source.read_text(
+                    encoding="utf-8"
+                )
             )
 
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        except (
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+        ) as exc:
 
             raise ValueError(
                 f"Corrupted vector index: {source}"
@@ -366,15 +461,23 @@ class InMemoryVectorStore:
                 "Rebuild the vector index."
             )
 
-        if payload.get("index_version") != INDEX_VERSION:
+        if (
+            payload.get("index_version")
+            != INDEX_VERSION
+        ):
             raise ValueError(
                 "Unsupported vector index version. "
                 "Rebuild the vector index."
             )
 
-        expected_metadata = self._embedding_metadata()
+        expected_metadata = (
+            self._embedding_metadata()
+        )
 
-        if payload.get("embedding") != expected_metadata:
+        if (
+            payload.get("embedding")
+            != expected_metadata
+        ):
             raise ValueError(
                 "Embedding model compatibility check failed. "
                 "Rebuild the vector index using the active model."
@@ -387,23 +490,31 @@ class InMemoryVectorStore:
                 "Invalid vector index records"
             )
 
-        if payload.get("record_count") != len(records):
+        if (
+            payload.get("record_count")
+            != len(records)
+        ):
             raise ValueError(
                 "Vector index record count does not match"
             )
 
         validated_records = []
+
         seen_ids = set()
 
         for record in records:
 
             if not isinstance(record, dict):
-                raise ValueError("Invalid index record")
+                raise ValueError(
+                    "Invalid index record"
+                )
 
             chunk_data = record.get("chunk")
 
             if not isinstance(chunk_data, dict):
-                raise ValueError("Invalid chunk record")
+                raise ValueError(
+                    "Invalid chunk record"
+                )
 
             required_fields = (
                 "chunk_id",
@@ -413,7 +524,11 @@ class InMemoryVectorStore:
             )
 
             if any(
-                not isinstance(chunk_data.get(field), str)
+                not isinstance(
+                    chunk_data.get(field),
+                    str,
+                )
+
                 for field in required_fields
             ):
                 raise ValueError(
@@ -431,7 +546,10 @@ class InMemoryVectorStore:
                 chunk_data["text"]
             )
 
-            if record.get("text_checksum") != expected_checksum:
+            if (
+                record.get("text_checksum")
+                != expected_checksum
+            ):
                 raise ValueError(
                     f"Text checksum mismatch: {chunk_id}"
                 )
@@ -445,10 +563,14 @@ class InMemoryVectorStore:
 
             vector = self._validate_vector(
                 vector,
+
                 expected_metadata["dimensions"],
             )
 
-            metadata = chunk_data.get("metadata", {})
+            metadata = chunk_data.get(
+                "metadata",
+                {},
+            )
 
             if not isinstance(metadata, dict):
                 raise ValueError(
@@ -457,13 +579,21 @@ class InMemoryVectorStore:
 
             chunk = Chunk(
                 chunk_id=chunk_id,
-                document_id=chunk_data["document_id"],
+
+                document_id=chunk_data[
+                    "document_id"
+                ],
+
                 text=chunk_data["text"],
+
                 source=chunk_data["source"],
+
                 metadata=metadata,
             )
 
-            validated_records.append((chunk, vector))
+            validated_records.append(
+                (chunk, vector)
+            )
 
             seen_ids.add(chunk_id)
 

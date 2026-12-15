@@ -1,3 +1,4 @@
+
 """Shared domain models."""
 
 from dataclasses import dataclass, field
@@ -24,7 +25,15 @@ class Chunk:
 @dataclass(frozen=True)
 class SearchResult:
     chunk: Chunk
+
+    # Semantic cosine similarity used by safety gates.
     score: float
+
+    # Optional lexical retrieval score.
+    bm25_score: Optional[float] = None
+
+    # Optional reciprocal rank fusion score.
+    rrf_score: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -70,57 +79,121 @@ class TrustReport:
     claims: List[ClaimVerification]
     conflict_score: float
     conflicts: List[EvidenceConflict]
+
     retrieval_attempts: int = 1
-    citation_verifications: List[CitationVerification] = field(default_factory=list)
+
+    citation_verifications: List[CitationVerification] = field(
+        default_factory=list
+    )
+
     citation_precision: float = 0.0
     citation_coverage: float = 0.0
 
     def to_dict(self) -> Dict[str, object]:
+        """Convert the trust report into a JSON-compatible dictionary."""
+
         return {
             "question": self.question,
+
             "decision": self.decision,
+
             "answer": self.answer,
+
             "risk_score": round(self.risk_score, 4),
+
             "reason": self.reason,
+
             "citations": self.citations,
+
             "retrieval_attempts": self.retrieval_attempts,
-            "citation_precision": round(self.citation_precision, 4),
-            "citation_coverage": round(self.citation_coverage, 4),
+
+            "citation_precision": round(
+                self.citation_precision, 4
+            ),
+
+            "citation_coverage": round(
+                self.citation_coverage, 4
+            ),
+
+            # Citation verification results.
             "citation_verifications": [
                 {
                     "claim": item.claim,
+
                     "citation_id": item.citation_id,
+
                     "status": item.status,
-                    "support_score": round(item.support_score, 4),
+
+                    "support_score": round(
+                        item.support_score, 4
+                    ),
                 }
                 for item in self.citation_verifications
             ],
-            "conflict_score": round(self.conflict_score, 4),
+
+            # Evidence conflict score.
+            "conflict_score": round(
+                self.conflict_score, 4
+            ),
+
+            # Detected evidence contradictions.
             "conflicts": [
                 {
                     "left_chunk_id": item.left_chunk_id,
+
                     "right_chunk_id": item.right_chunk_id,
+
                     "left_text": item.left_text,
+
                     "right_text": item.right_text,
-                    "confidence": round(item.confidence, 4),
+
+                    "confidence": round(
+                        item.confidence, 4
+                    ),
                 }
                 for item in self.conflicts
             ],
+
+            # Retrieved evidence and ranking scores.
             "retrieved": [
                 {
                     "chunk_id": item.chunk.chunk_id,
+
                     "source": item.chunk.source,
+
                     "score": round(item.score, 4),
+
+                    "bm25_score": (
+                        round(item.bm25_score, 6)
+                        if item.bm25_score is not None
+                        else None
+                    ),
+
+                    "rrf_score": (
+                        round(item.rrf_score, 6)
+                        if item.rrf_score is not None
+                        else None
+                    ),
+
                     "text": item.chunk.text,
                 }
                 for item in self.retrieved
             ],
+
+            # Factual claim verification results.
             "claims": [
                 {
                     "claim": item.claim,
+
                     "status": item.status,
-                    "support_score": round(item.support_score, 4),
-                    "evidence_chunk_id": item.evidence_chunk_id,
+
+                    "support_score": round(
+                        item.support_score, 4
+                    ),
+
+                    "evidence_chunk_id": (
+                        item.evidence_chunk_id
+                    ),
                 }
                 for item in self.claims
             ],
