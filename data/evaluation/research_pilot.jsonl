@@ -1,0 +1,6 @@
+
+{"case_id":"pilot_001","question":"What is Natural Language Processing?","expected_decision":"answer","gold_answer":"process human language","group":"general","supporting_documents":["nlp_notes.txt"]}
+{"case_id":"pilot_002","question":"What is Retrieval-Augmented Generation?","expected_decision":"answer","gold_answer":"language generation","group":"general","supporting_documents":["example.txt","nlp_notes.txt"]}
+{"case_id":"pilot_003","question":"When should a trustworthy system abstain?","expected_decision":"answer","gold_answer":"evidence is insufficient","group":"general","supporting_documents":["example.txt","nlp_notes.txt"]}
+{"case_id":"pilot_004","question":"Who won the 2018 FIFA World Cup?","expected_decision":"abstain","gold_answer":null,"group":"general","evidence_condition":"missing_evidence"}
+{"case_id":"pilot_005","question":"How do volcanoes form?","expected_decision":"abstain","gold_answer":null,"group":"general","evidence_condition":"missing_evidence"}
