@@ -208,7 +208,13 @@ class PipelineTests(unittest.TestCase):
         )
         pipeline = FairTrustRAG(settings)
         pipeline.ingest(self.temp_dir.name)
-        unrelated = pipeline.ask("How do volcanoes form?")
+        from unittest.mock import patch
+
+        with patch.object(pipeline.store, "search", return_value=[]), patch.object(pipeline.store, "search_many", return_value=[]) as retry:
+            unrelated = pipeline.ask("How do volcanoes form?")
+            retry.assert_called_once()
+
+        self.assertEqual(unrelated.decision, "abstain")
         supported = pipeline.ask("What is the capital of France?")
         self.assertEqual(unrelated.retrieval_attempts, 2)
         self.assertEqual(supported.retrieval_attempts, 1)

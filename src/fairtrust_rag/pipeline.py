@@ -1,26 +1,39 @@
 
-"""End-to-end FairTrust-RAG orchestration."""
+"""Risk-controlled FairTrust-RAG orchestration."""
+
+import math
 
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
 from .config import Settings
-from .conflicts import NLIConflictDetector, NoOpConflictDetector
-from .embeddings import HashingEmbedder, SentenceTransformerEmbedder
+from .conflicts import (
+    NLIConflictDetector,
+    NoOpConflictDetector,
+)
+from .embeddings import (
+    HashingEmbedder,
+    SentenceTransformerEmbedder,
+)
 from .generation import (
     AnswerGenerator,
     ExtractiveAnswerGenerator,
     OllamaAnswerGenerator,
 )
 from .hybrid import HybridRetriever
-from .ingestion import chunk_documents, load_documents
+from .ingestion import (
+    chunk_documents,
+    load_documents,
+)
 from .models import (
     CitationVerification,
-    ClaimVerification,
     SearchResult,
     TrustReport,
 )
-from .retrieval import InMemoryVectorStore, expand_query
+from .retrieval import (
+    InMemoryVectorStore,
+    expand_query,
+)
 from .trust import (
     apply_safety_gates,
     calculate_risk,
@@ -34,7 +47,7 @@ from .verification import (
 
 
 class FairTrustRAG:
-    """Risk-controlled hybrid retrieval-augmented generation."""
+    """Hybrid retrieval with mandatory reliability checks."""
 
     def __init__(
         self,
@@ -44,7 +57,6 @@ class FairTrustRAG:
 
         self.settings = settings or Settings()
 
-        # Initialise embedding model.
         if self.settings.embedding_provider == "sentence_transformers":
 
             embedder = SentenceTransformerEmbedder(
@@ -57,10 +69,10 @@ class FairTrustRAG:
                 self.settings.embedding_dimensions
             )
 
-        # Initialise persistent vector storage.
-        self.store = InMemoryVectorStore(embedder)
+        self.store = InMemoryVectorStore(
+            embedder
+        )
 
-        # Initialise the configured retrieval strategy.
         if self.settings.retrieval_mode == "semantic":
 
             self.retriever = self.store
@@ -74,7 +86,6 @@ class FairTrustRAG:
                 rrf_k=self.settings.rrf_k,
             )
 
-        # Initialise answer generator.
         if generator is not None:
 
             self.generator = generator
@@ -91,7 +102,6 @@ class FairTrustRAG:
 
             self.generator = ExtractiveAnswerGenerator()
 
-        # Initialise claim verifier.
         if self.settings.verification_provider == "nli":
 
             self.verifier = NLIEvidenceVerifier(
@@ -105,7 +115,6 @@ class FairTrustRAG:
                 self.settings.minimum_claim_support
             )
 
-        # Initialise contradiction detector.
         if self.settings.conflict_detection_enabled:
 
             shared_model = getattr(
@@ -130,7 +139,6 @@ class FairTrustRAG:
         self,
         path: Union[str, Path],
     ) -> int:
-        """Load, chunk and index source documents."""
 
         documents = load_documents(path)
 
@@ -148,7 +156,6 @@ class FairTrustRAG:
         self,
         path: Union[str, Path],
     ) -> None:
-        """Persist the validated vector index."""
 
         self.store.save(path)
 
@@ -156,7 +163,6 @@ class FairTrustRAG:
         self,
         path: Union[str, Path],
     ) -> int:
-        """Load an existing validated vector index."""
 
         return self.store.load(path)
 
@@ -164,21 +170,24 @@ class FairTrustRAG:
         self,
         retrieved: List[SearchResult],
     ) -> bool:
-        """Check semantic relevance independently of ranking order."""
 
         if not retrieved:
             return False
 
-        # Hybrid rankings are ordered by RRF or BM25,
-        # so the first result may not have the highest
-        # semantic similarity.
-        best_semantic_score = max(
+        scores = [
             item.score
             for item in retrieved
-        )
+        ]
+
+        if any(
+            not math.isfinite(score)
+            or not 0 <= score <= 1
+            for score in scores
+        ):
+            return False
 
         return (
-            best_semantic_score
+            max(scores)
             >= self.settings.minimum_retrieval_score
         )
 
@@ -187,8 +196,15 @@ class FairTrustRAG:
         claims: List[str],
         citations: List[str],
         retrieved: List[SearchResult],
-    ) -> Tuple[List[CitationVerification], float, float]:
-        """Verify claims using only the cited evidence."""
+        claim_citations: Optional[
+            List[List[str]]
+        ] = None,
+    ) -> Tuple[
+        List[CitationVerification],
+        float,
+        float,
+    ]:
+        """Verify explicit claim-to-citation relationships."""
 
         if (
             not self.settings.citation_verification_enabled
@@ -196,46 +212,181 @@ class FairTrustRAG:
         ):
             return [], 0.0, 0.0
 
+        evidence_by_id = {
+            item.chunk.chunk_id: item
+            for item in retrieved
+        }
+
         cited_ids = set(citations)
 
-        cited_evidence = [
-            item
-            for item in retrieved
-            if item.chunk.chunk_id in cited_ids
-        ]
+        if not cited_ids:
+            return [], 0.0, 0.0
 
-        verified: List[ClaimVerification] = (
-            self.verifier.verify(
-                claims,
-                cited_evidence,
+        # Backward compatibility for legacy generators
+        # when the attribution is unambiguous.
+        if claim_citations is None:
+
+            if len(cited_ids) == 1:
+
+                claim_citations = [
+                    list(citations)
+                    for _ in claims
+                ]
+
+            elif len(claims) == 1:
+
+                claim_citations = [
+                    list(citations)
+                ]
+
+            else:
+
+                # Multiple claims and multiple citations
+                # require explicit attribution.
+                return [], 0.0, 0.0
+
+        if len(claim_citations) != len(claims):
+            return [], 0.0, 0.0
+
+        mapped_ids = {
+            citation
+            for ids in claim_citations
+            for citation in ids
+        }
+
+        # Reject missing, inconsistent or undeclared IDs.
+        if mapped_ids != cited_ids:
+            return [], 0.0, 0.0
+
+        results = []
+
+        supported_claims = 0
+        valid_links = 0
+        total_links = 0
+
+        for claim, ids in zip(
+            claims,
+            claim_citations,
+        ):
+
+            ids = list(
+                dict.fromkeys(ids)
             )
-        )
 
-        results = [
-            CitationVerification(
-                claim=item.claim,
-                citation_id=item.evidence_chunk_id,
-                status=item.status,
-                support_score=item.support_score,
-            )
+            if not ids:
 
-            for item in verified
-        ]
+                results.append(
+                    CitationVerification(
+                        claim=claim,
+                        citation_id=None,
+                        status="insufficient_evidence",
+                        support_score=0.0,
+                    )
+                )
 
-        supported = sum(
-            item.status == "supported"
-            and item.citation_id in cited_ids
+                continue
 
-            for item in results
-        )
+            claim_supported = False
+
+            for citation_id in ids:
+
+                total_links += 1
+
+                evidence = evidence_by_id.get(
+                    citation_id
+                )
+
+                if evidence is None:
+
+                    results.append(
+                        CitationVerification(
+                            claim=claim,
+                            citation_id=citation_id,
+                            status="insufficient_evidence",
+                            support_score=0.0,
+                        )
+                    )
+
+                    continue
+
+                # Verify the claim against this
+                # individual cited passage.
+                verified = self.verifier.verify(
+                    [claim],
+                    [evidence],
+                )
+
+                if len(verified) != 1:
+
+                    results.append(
+                        CitationVerification(
+                            claim=claim,
+                            citation_id=citation_id,
+                            status="insufficient_evidence",
+                            support_score=0.0,
+                        )
+                    )
+
+                    continue
+
+                item = verified[0]
+
+                score_valid = (
+                    math.isfinite(item.support_score)
+                    and 0 <= item.support_score <= 1
+                )
+
+                supported = (
+                    item.claim == claim
+                    and item.status == "supported"
+                    and item.evidence_chunk_id == citation_id
+                    and score_valid
+                )
+
+                if supported:
+
+                    valid_links += 1
+                    claim_supported = True
+
+                    status = "supported"
+
+                elif (
+                    item.claim == claim
+                    and item.status == "contradicted"
+                    and score_valid
+                ):
+
+                    status = "contradicted"
+
+                else:
+
+                    status = "insufficient_evidence"
+
+                results.append(
+                    CitationVerification(
+                        claim=claim,
+                        citation_id=citation_id,
+                        status=status,
+                        support_score=(
+                            item.support_score
+                            if score_valid
+                            else 0.0
+                        ),
+                    )
+                )
+
+            if claim_supported:
+                supported_claims += 1
 
         precision = (
-            supported / len(results)
-            if results
+            valid_links / total_links
+            if total_links
             else 0.0
         )
 
-        coverage = supported / len(claims)
+        coverage = (
+            supported_claims / len(claims)
+        )
 
         return results, precision, coverage
 
@@ -245,53 +396,35 @@ class FairTrustRAG:
         retrieved: List[SearchResult],
         retrieval_attempts: int,
     ) -> TrustReport:
-        """Return immediately when retrieval is insufficient."""
 
         return TrustReport(
             question=question,
-
             decision="abstain",
-
             answer=None,
-
             risk_score=1.0,
-
             reason=(
                 "No retrieved passage met the "
                 "minimum relevance threshold."
             ),
-
             citations=[],
-
             retrieved=retrieved,
-
             claims=[],
-
             conflict_score=0.0,
-
             conflicts=[],
-
             retrieval_attempts=retrieval_attempts,
-
-            citation_verifications=[],
-
-            citation_precision=0.0,
-
-            citation_coverage=0.0,
         )
 
     def ask(
         self,
         question: str,
     ) -> TrustReport:
-        """Retrieve, generate, verify and assess an answer."""
 
         if not question.strip():
             raise ValueError(
                 "question cannot be empty"
             )
 
-        # Stage 1: Configurable document retrieval.
+        # Stage 1: Retrieve evidence.
         retrieved = self.retriever.search(
             question,
             self.settings.top_k,
@@ -305,7 +438,7 @@ class FairTrustRAG:
             )
         )
 
-        # Stage 2: Retry retrieval if evidence is insufficient.
+        # Stage 2: Retry insufficient retrieval.
         if (
             self.settings.retrieval_retry_enabled
             and not evidence_sufficient
@@ -316,7 +449,6 @@ class FairTrustRAG:
                     question,
                     expand_query(question),
                 ],
-
                 self.settings.retry_top_k,
             )
 
@@ -329,18 +461,15 @@ class FairTrustRAG:
             )
 
         # Stage 3: Early abstention.
-        #
-        # Avoid generation and verification when
-        # the retrieved evidence is insufficient.
         if not evidence_sufficient:
 
             return self._abstain_without_evidence(
-                question=question,
-                retrieved=retrieved,
-                retrieval_attempts=retrieval_attempts,
+                question,
+                retrieved,
+                retrieval_attempts,
             )
 
-        # Stage 4: Detect conflicting evidence.
+        # Stage 4: Detect evidence contradictions.
         conflict_score, conflicts = (
             self.conflict_detector.detect(
                 retrieved
@@ -349,13 +478,13 @@ class FairTrustRAG:
 
         conflict_detected = bool(conflicts)
 
-        # Stage 5: Generate candidate answer.
+        # Stage 5: Generate the candidate answer.
         answer = self.generator.generate(
             question,
             retrieved,
         )
 
-        # Stage 6: Extract and verify factual claims.
+        # Stage 6: Verify all factual claims.
         extracted_claims = extract_claims(
             answer.text
         )
@@ -365,7 +494,22 @@ class FairTrustRAG:
             retrieved,
         )
 
-        # Stage 7: Verify claims against cited evidence.
+        claims_valid = (
+            len(claims) == len(extracted_claims)
+
+            and all(
+                item.claim == claim
+                and math.isfinite(item.support_score)
+                and 0 <= item.support_score <= 1
+
+                for item, claim in zip(
+                    claims,
+                    extracted_claims,
+                )
+            )
+        )
+
+        # Stage 7: Verify claim-level citations.
         (
             citation_verifications,
             citation_precision,
@@ -374,9 +518,10 @@ class FairTrustRAG:
             extracted_claims,
             answer.citations,
             retrieved,
+            answer.claim_citations,
         )
 
-        # Stage 8: Calculate baseline trust risk.
+        # Stage 8: Calculate heuristic trust risk.
         risk = calculate_risk(
             retrieved,
             claims,
@@ -385,7 +530,9 @@ class FairTrustRAG:
             self.settings.risk_weights,
         )
 
-        # Stage 9: Validate citation identifiers.
+        if not claims_valid:
+            risk = 1.0
+
         retrieved_ids = {
             item.chunk.chunk_id
             for item in retrieved
@@ -399,10 +546,9 @@ class FairTrustRAG:
             cited_ids - retrieved_ids
         )
 
-        # Stage 10: Mandatory citation safety gate.
+        # Stage 9: Mandatory citation safety gate.
         citation_gate_failed = (
             self.settings.citation_verification_enabled
-
             and (
                 not extracted_claims
 
@@ -410,14 +556,14 @@ class FairTrustRAG:
 
                 or bool(invalid_citations)
 
-                or len(citation_verifications)
-                != len(extracted_claims)
+                or not citation_verifications
+
+                or citation_precision != 1.0
 
                 or citation_coverage != 1.0
 
                 or any(
                     item.status != "supported"
-
                     or item.citation_id not in cited_ids
 
                     for item in citation_verifications
@@ -426,21 +572,18 @@ class FairTrustRAG:
         )
 
         if citation_gate_failed:
-
             risk = 1.0
 
-        # Stage 11: Apply evidence and conflict safety gates.
+        # Stage 10: Apply safety gates.
         risk = apply_safety_gates(
             risk,
-
             evidence_sufficient,
-
             conflict_score
             if conflict_detected
             else 0.0,
         )
 
-        # Stage 12: Select the final decision.
+        # Stage 11: Make the final decision.
         decision, reason = decide(
             risk,
             self.settings.maximum_answer_risk,
@@ -448,10 +591,8 @@ class FairTrustRAG:
             conflict_detected,
         )
 
-        # Provide a specific explanation for citation failures.
         if (
             citation_gate_failed
-            and evidence_sufficient
             and not conflict_detected
         ):
 
@@ -462,41 +603,28 @@ class FairTrustRAG:
                 "citation verification."
             )
 
-        # Stage 13: Return the explainable trust report.
+        # Stage 12: Return structured trust report.
         return TrustReport(
             question=question,
-
             decision=decision,
-
             answer=(
                 answer.text
                 if decision == "answer"
                 else None
             ),
-
             risk_score=risk,
-
             reason=reason,
-
             citations=(
                 answer.citations
                 if decision == "answer"
                 else []
             ),
-
             retrieved=retrieved,
-
             claims=claims,
-
             conflict_score=conflict_score,
-
             conflicts=conflicts,
-
             retrieval_attempts=retrieval_attempts,
-
             citation_verifications=citation_verifications,
-
             citation_precision=citation_precision,
-
             citation_coverage=citation_coverage,
         )

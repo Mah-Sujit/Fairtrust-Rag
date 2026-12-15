@@ -10,7 +10,9 @@ class Document:
     document_id: str
     text: str
     source: str
-    metadata: Dict[str, str] = field(default_factory=dict)
+    metadata: Dict[str, str] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
@@ -19,14 +21,16 @@ class Chunk:
     document_id: str
     text: str
     source: str
-    metadata: Dict[str, str] = field(default_factory=dict)
+    metadata: Dict[str, str] = field(
+        default_factory=dict
+    )
 
 
 @dataclass(frozen=True)
 class SearchResult:
     chunk: Chunk
 
-    # Semantic cosine similarity used by safety gates.
+    # Semantic similarity.
     score: float
 
     # Optional lexical retrieval score.
@@ -40,6 +44,9 @@ class SearchResult:
 class GeneratedAnswer:
     text: str
     citations: List[str]
+
+    # Explicit citation attribution for each claim.
+    claim_citations: Optional[List[List[str]]] = None
 
 
 @dataclass(frozen=True)
@@ -90,7 +97,7 @@ class TrustReport:
     citation_coverage: float = 0.0
 
     def to_dict(self) -> Dict[str, object]:
-        """Convert the trust report into a JSON-compatible dictionary."""
+        """Return a JSON-compatible trust report."""
 
         return {
             "question": self.question,
@@ -99,7 +106,9 @@ class TrustReport:
 
             "answer": self.answer,
 
-            "risk_score": round(self.risk_score, 4),
+            "risk_score": round(
+                self.risk_score, 4
+            ),
 
             "reason": self.reason,
 
@@ -115,7 +124,6 @@ class TrustReport:
                 self.citation_coverage, 4
             ),
 
-            # Citation verification results.
             "citation_verifications": [
                 {
                     "claim": item.claim,
@@ -131,12 +139,10 @@ class TrustReport:
                 for item in self.citation_verifications
             ],
 
-            # Evidence conflict score.
             "conflict_score": round(
                 self.conflict_score, 4
             ),
 
-            # Detected evidence contradictions.
             "conflicts": [
                 {
                     "left_chunk_id": item.left_chunk_id,
@@ -154,7 +160,6 @@ class TrustReport:
                 for item in self.conflicts
             ],
 
-            # Retrieved evidence and ranking scores.
             "retrieved": [
                 {
                     "chunk_id": item.chunk.chunk_id,
@@ -180,7 +185,6 @@ class TrustReport:
                 for item in self.retrieved
             ],
 
-            # Factual claim verification results.
             "claims": [
                 {
                     "claim": item.claim,
