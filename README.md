@@ -10,31 +10,65 @@ Sentence Transformers for semantic retrieval, while automated tests retain the
 fast deterministic hashing baseline. Generation can use either the extractive
 baseline or a local Ollama model.
 
-## Current pipeline
 
-```text
-Text/Markdown documents
-        ↓
-Cleaning and overlapping chunks
-        ↓
-Semantic or hashing embeddings + in-memory cosine retrieval
-        ↓
-Automatic expanded retrieval retry when evidence is weak
-        ↓
-Passage-to-passage conflict detection
-        ↓
-Extractive or local Ollama answer generator
-        ↓
-Atomic claim extraction
-        ↓
-Three-way NLI or lexical evidence verification
-        ↓
-Claim-to-citation verification
-        ↓
-Weighted risk score
-        ↓
-Answer / show conflict / abstain + structured trust report
-```
+# FairTrust-RAG
+
+### Risk-Controlled and Explainable Retrieval-Augmented Generation
+
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![AI](https://img.shields.io/badge/Responsible_AI-6C63FF?style=for-the-badge)
+![RAG](https://img.shields.io/badge/RAG-00897B?style=for-the-badge)
+![Ollama](https://img.shields.io/badge/Ollama-000000?style=for-the-badge)
+![Research](https://img.shields.io/badge/Independent_Research-blue?style=for-the-badge)
+
+## Overview
+
+FairTrust-RAG is a modular research framework designed to improve the reliability, transparency and trustworthiness of retrieval-augmented generation systems.
+
+Unlike conventional RAG pipelines that attempt to generate an answer for every query, FairTrust-RAG evaluates the available evidence, verifies factual claims, detects contradictions and calculates a risk score before deciding whether to answer or abstain.
+
+## Research Problem
+
+Large language models can generate fluent but unsupported answers, even when connected to external knowledge sources.
+
+This project investigates how evidence verification, citation validation and risk-controlled decision-making can reduce unsupported responses while maintaining useful answer coverage.
+
+## Key Features
+
+- Semantic and deterministic document retrieval
+- Automatic retrieval retries
+- Local LLM integration through Ollama
+- Atomic claim extraction and verification
+- Natural Language Inference (NLI)
+- Citation precision and coverage measurement
+- Contradiction detection
+- Risk-controlled answering and abstention
+- Structured and explainable trust reports
+- Fairness and group-level evaluation
+- HotpotQA benchmark conversion
+
+## Technical Stack
+
+| Component | Technology |
+|---|---|
+| Programming | Python |
+| Semantic retrieval | Sentence Transformers |
+| Embeddings | all-MiniLM-L6-v2 |
+| Claim verification | DeBERTa NLI |
+| Local generation | Ollama |
+| Vector retrieval | Cosine similarity |
+| Evaluation | HotpotQA |
+| Testing | unittest, pytest |
+| Configuration | JSON |
+
+## Research Objectives
+
+- Reduce unsupported AI-generated answers.
+- Improve evidence grounding and citation reliability.
+- Investigate the trade-off between answer accuracy and coverage.
+- Enable transparent and reproducible AI evaluation.
+- Explore responsible AI through risk-aware decision policies.
+
 
 ## Setup on macOS
 
